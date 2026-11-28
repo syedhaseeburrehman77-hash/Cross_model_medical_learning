@@ -20,6 +20,7 @@ from .fedpac_trainer import FedPACTrainer
 from .fedlc_trainer import FedLCTrainer
 from .cross_modal_proto_trainer import CrossModalProtoTrainer
 from .fedcm_moon_trainer import FedCMMoonTrainer
+from .moonproto_trainer import MoonProtoTrainer
 
 TRAINER_REGISTRY = {
     "fedavg": FedAvgTrainer,
@@ -46,6 +47,7 @@ TRAINER_REGISTRY = {
     "fedlc": FedLCTrainer,
     "fedcmproto": CrossModalProtoTrainer,
     "fedcm_moon": FedCMMoonTrainer,
+    "moonproto": MoonProtoTrainer,
 }
 
 

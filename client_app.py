@@ -24,6 +24,7 @@ from utils.fedpac_helper import load_classifier_head
 from utils.fedlc_helper import get_fedlc_head_state_dict, get_fedlc_shared_state_dict, load_fedlc_head_state_dict
 from utils.cross_modal_helper import load_cross_modal_guidance
 from utils.fedcm_moon_helper import load_group_model
+from utils.moonproto_helper import load_global_protos, save_client_protos
 
 def check_finite_state(state, stage):
     for name, tensor in state.items():
@@ -288,6 +289,33 @@ def train(msg: Message, context: Context):
             client_id=partition_id,
             modality=modality,
         )
+    elif algorithm == "moonproto":
+        current_server_round = int(cfg.get("server-round", 1))
+        global_protos, proto_mask = load_global_protos(current_server_round)
+        prev_state_dict = None
+        if "moon_previous_state" in context.state:
+            prev_state_dict = context.state["moon_previous_state"].to_torch_state_dict()
+        proto_tau = context.run_config.get("moonproto-proto-tau", 0.0)
+
+        trainer = get_trainer(
+            algorithm,
+            mu=float(context.run_config.get("moon-mu", 1.0)),
+            lam=float(context.run_config.get("moonproto-lambda", 1.0)),
+            tau=float(context.run_config.get("moon-temperature", 0.5)),
+            proto_tau=float(proto_tau) if proto_tau else None,
+            proto_mode=str(context.run_config.get("moonproto-proto-mode", "contrastive")),
+            lam_scale=float(cfg.get("moonproto-lam-scale", 1.0)),
+            global_protos=global_protos,
+            proto_mask=proto_mask,
+            prev_state_dict=prev_state_dict,
+            num_classes=num_classes,
+        )
+        print(
+            f"[MoonProto] Client {partition_id} round {current_server_round}: "
+            f"global_protos={'yes' if global_protos is not None else 'no'}, "
+            f"prev_state={'yes' if prev_state_dict is not None else 'no'}, "
+            f"lam_scale={trainer.lam_scale:.3f}"
+        )
     else:
         # Load global prototypes for FedPAC feature alignment
         fedpac_global_protos = None
@@ -403,6 +431,30 @@ def train(msg: Message, context: Context):
             msg.content["config"]["lr"],
             device,
         )
+
+    elif algorithm == "moonproto":
+        train_loss = trainer.train(
+            model,
+            trainloader,
+            context.run_config["local-epochs"],
+            msg.content["config"]["lr"],
+            device,
+            valloader=testloader,
+            patience=3,
+        )
+        check_finite_state(model.state_dict(), f"client {partition_id} after moonproto training")
+
+        # Previous-round local model for next round's MOON negative
+        context.state["moon_previous_state"] = ArrayRecord(trainer.next_prev_state)
+
+        # Per-class feature sums/counts for server-side prototype aggregation
+        if trainer.local_proto_sums is not None:
+            save_client_protos(
+                partition_id,
+                int(cfg.get("server-round", 1)),
+                trainer.local_proto_sums,
+                trainer.local_proto_counts,
+            )
 
     elif algorithm == "fedcmproto":
         # Compute class weights to handle class imbalance (inverse frequency weighting)

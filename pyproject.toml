@@ -95,6 +95,10 @@ warmup-rounds = 2
 align-lambda = 0.5
 transfer-tau = 15.0
 proto-ema-beta = 0.7
+# --- moonproto (MOON + prototype); also uses moon-mu, moon-temperature, moon-warmup-rounds, moon-ramp-rounds
+moonproto-lambda = 1.0
+moonproto-proto-mode = "contrastive"   # "contrastive" or "mse"
+moonproto-proto-tau = 0.5
 
 [partition]
 type = "dirichlet"   # options: iid, dirichlet, shard

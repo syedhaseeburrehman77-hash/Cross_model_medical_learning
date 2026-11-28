@@ -228,6 +228,11 @@ def main(grid: Grid, context: Context) -> None:
         strategy_kwargs["transfer_tau"] = float(context.run_config.get("transfer-tau"))
         strategy_kwargs["num_rounds"] = num_rounds
 
+    elif algorithm == "moonproto":
+        strategy_kwargs["warmup_rounds"] = int(context.run_config.get("moon-warmup-rounds", 1))
+        strategy_kwargs["ramp_rounds"] = int(context.run_config.get("moon-ramp-rounds", 1))
+        strategy_kwargs["num_rounds"] = num_rounds
+
     strategy = get_strategy(algorithm, **strategy_kwargs)
 
     if algorithm in ("fedbn", "fedrep", "fedper"):
