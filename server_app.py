@@ -233,6 +233,12 @@ def main(grid: Grid, context: Context) -> None:
         strategy_kwargs["ramp_rounds"] = int(context.run_config.get("moon-ramp-rounds", 1))
         strategy_kwargs["num_rounds"] = num_rounds
 
+    elif algorithm == "fedcamp":
+        strategy_kwargs["lambda_param"] = float(context.run_config.get("fedcamp-lambda", 0.1))
+        strategy_kwargs["temperature"] = float(context.run_config.get("fedcamp-temperature", 0.5))
+        strategy_kwargs["warmup_rounds"] = int(context.run_config.get("fedcamp-warmup-rounds", 1))
+        strategy_kwargs["num_rounds"] = num_rounds
+
     strategy = get_strategy(algorithm, **strategy_kwargs)
 
     if algorithm in ("fedbn", "fedrep", "fedper"):

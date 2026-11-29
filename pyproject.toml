@@ -60,12 +60,12 @@ beta-2 = 0.99
 tau = 2                  # 0.001
 fedrep-head-epochs = 1
 moon-mu = 1.0
-moon-lambda = 0.5        # 1.0
+moon-lambda = 0.1        # 1.0
 moon-temperature = 0.5         
 moon-projection-dim = 256  
 moon-momentum = 0.9
 moon-weight-decay = 1e-5  
-moon-warmup-rounds = 1
+moon-warmup-rounds = 2
 moon-ramp-rounds = 1
 fedmlb-lambda-1 = 1.0        
 fedmlb-lambda-2 = 1.0
@@ -93,12 +93,17 @@ fedlc-pcs = true
 fedlc-hc = true
 warmup-rounds = 2
 align-lambda = 0.5
-transfer-tau = 15.0
+transfer-tau = 20.0
 proto-ema-beta = 0.7
 # --- moonproto (MOON + prototype); also uses moon-mu, moon-temperature, moon-warmup-rounds, moon-ramp-rounds
 moonproto-lambda = 1.0
 moonproto-proto-mode = "contrastive"   # "contrastive" or "mse"
 moonproto-proto-tau = 0.5
+
+# --- Fed-CAMP (Federated Calibrated-Margin Adaptive Modality Prototypes)
+fedcamp-lambda = 0.1
+fedcamp-temperature = 0.5
+fedcamp-warmup-rounds = 1
 
 [partition]
 type = "dirichlet"   # options: iid, dirichlet, shard

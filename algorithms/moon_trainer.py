@@ -44,6 +44,8 @@ class MoonTrainer(BaseTrainer):
         lr: float,
         device: torch.device,
         previous_state_dict: Optional[Mapping[str, torch.Tensor]] = None,
+        valloader=None,
+        patience: int = 3,
     ) -> float:
         """Train with classification loss plus the MOON contrastive loss."""
         global_model = copy.deepcopy(model)
@@ -84,8 +86,16 @@ class MoonTrainer(BaseTrainer):
         total_con_loss = 0.0
         num_batches = 0
 
+        val_criterion = torch.nn.CrossEntropyLoss().to(device)
+        best_val_loss = float("inf")
+        best_model_state = None
+        patience_counter = 0
+
         try:
-            for _ in range(epochs):
+            for epoch in range(epochs):
+                model.train()
+                epoch_loss = 0.0
+                epoch_batches = 0
                 for batch in trainloader:
                     images = batch["img"].to(device)
                     labels = batch["label"].long().to(device)
@@ -122,6 +132,48 @@ class MoonTrainer(BaseTrainer):
                     total_ce_loss += loss_ce.item()
                     total_con_loss += loss_con.item()
                     num_batches += 1
+                    epoch_loss += loss.item()
+                    epoch_batches += 1
+
+                # Early stopping: use plain CE (val_criterion) to avoid hook side-effects
+                if valloader is not None:
+                    model.eval()
+                    val_loss = 0.0
+                    val_batches = 0
+
+                    with torch.no_grad():
+                        for batch in valloader:
+                            images = batch["img"].to(device)
+                            labels = batch["label"].to(device)
+                            outputs = model(images)
+                            val_loss += val_criterion(outputs, labels).item()
+                            val_batches += 1
+
+                    if val_batches > 0:
+                        val_loss /= val_batches
+                        print(
+                            f"Epoch {epoch + 1}/{epochs}, "
+                            f"train_loss={epoch_loss / epoch_batches:.4f}, "
+                            f"val_loss={val_loss:.4f}"
+                        )
+
+                        if val_loss < best_val_loss:
+                            best_val_loss = val_loss
+                            best_model_state = copy.deepcopy(model.state_dict())
+                            patience_counter = 0
+                        else:
+                            patience_counter += 1
+
+                        if patience_counter >= patience:
+                            print(
+                                f"Early stopping at epoch {epoch + 1}. "
+                                f"Best val_loss={best_val_loss:.4f}"
+                            )
+                            break
+
+            # Restore weights from the best validation epoch
+            if best_model_state is not None:
+                model.load_state_dict(best_model_state)
 
             # Store the averages at the end of training
             if num_batches > 0:

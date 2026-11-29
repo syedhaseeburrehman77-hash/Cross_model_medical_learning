@@ -9,6 +9,7 @@ from .fedlc import FedLC
 from .cross_modal_proto import CrossModalProto
 from .fedcm_moon import FedCMMoon
 from .moonproto import MoonProto
+from .fedcamp import FedCAMP
 
 STRATEGY_REGISTRY = {
     "fedavg": FedAvg,
@@ -38,6 +39,7 @@ STRATEGY_REGISTRY = {
     "fedcmproto": CrossModalProto,
     "fedcm_moon": FedCMMoon,
     "moonproto": MoonProto,
+    "fedcamp": FedCAMP,
 }
 
 def get_strategy(algorithm: str, **kwargs):

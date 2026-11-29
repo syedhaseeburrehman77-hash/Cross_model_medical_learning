@@ -289,6 +289,46 @@ def train(msg: Message, context: Context):
             client_id=partition_id,
             modality=modality,
         )
+    elif algorithm == "fedcamp":
+        current_server_round = int(cfg.get("server-round", 1))
+        lambda_val = float(cfg.get("fedcamp-lambda", 0.1))
+        temp_val = float(cfg.get("fedcamp-temperature", 0.5))
+        is_warmup = bool(cfg.get("is-warmup", False))
+
+        opp_protos = {}
+        own_protos = {}
+        if not is_warmup:
+            guidance_file = Path(f"results/fedcamp/server_round_{current_server_round}_guidance.pt")
+            if guidance_file.exists():
+                g_data = torch.load(guidance_file, map_location="cpu", weights_only=False)
+                masters = g_data.get("master_prototypes", {})
+                for mod_name, p_dict in masters.items():
+                    if mod_name == modality:
+                        own_protos = p_dict
+                    else:
+                        opp_protos = p_dict
+
+        # Compute empirical class priors pi_k from trainloader for Logit Margin Calibration
+        all_labels = []
+        for b in trainloader:
+            all_labels.append(b["label"])
+        all_labels = torch.cat(all_labels)
+        class_counts_t = torch.zeros(num_classes, dtype=torch.float32)
+        for c in range(num_classes):
+            class_counts_t[c] = float((all_labels == c).sum().item())
+        class_priors = class_counts_t / class_counts_t.sum().clamp(min=1.0)
+
+        trainer = get_trainer(
+            algorithm,
+            opposite_prototypes=opp_protos,
+            own_modality_prototypes=own_protos,
+            class_priors=class_priors,
+            lambda_param=lambda_val,
+            temperature=temp_val,
+            client_id=partition_id,
+            modality=modality,
+            num_classes=num_classes,
+        )
     elif algorithm == "moonproto":
         current_server_round = int(cfg.get("server-round", 1))
         global_protos, proto_mask = load_global_protos(current_server_round)
@@ -367,6 +407,8 @@ def train(msg: Message, context: Context):
             msg.content["config"]["lr"],
             device,
             previous_state_dict=previous_state_dict,
+            valloader=testloader,
+            patience=3,
         )
         # Save trained local state for next round's contrastive loss
         context.state["moon_previous_state"] = ArrayRecord(
@@ -377,6 +419,18 @@ def train(msg: Message, context: Context):
                 model.state_dict(),
                 f"client {partition_id} after {algorithm} training"
             )
+
+    elif algorithm == "fedcamp":
+        train_loss = trainer.train(
+            model,
+            trainloader,
+            context.run_config["local-epochs"],
+            msg.content["config"]["lr"],
+            device,
+            valloader=testloader,
+            patience=3,
+        )
+        check_finite_state(model.state_dict(), f"client {partition_id} after fedcamp training")
 
     elif algorithm == "floco":
         # Extract subregion parameters if provided by server (from round tau onwards)
@@ -536,14 +590,20 @@ def train(msg: Message, context: Context):
         print(f"[FedLC] Client {partition_id}: saved personalized head/calibration "
             f"with {len(head_state)} tensors")
 
-    if algorithm in ("fedcmproto", "fedcm_moon"):
-        # Use pre-dropout features only for fedcm_moon to keep other prototype baselines untouched.
-        client_protos, class_counts = compute_class_prototypes(model, trainloader, device, before_dropout=(algorithm == "fedcm_moon"))
+    if algorithm in ("fedcmproto", "fedcm_moon", "fedcamp"):
+        # Extract pre-dropout class prototypes to upload to server
+        client_protos, class_counts = compute_class_prototypes(model, trainloader, device, before_dropout=True)
         if not client_protos:
             raise RuntimeError(
                 f"[{algorithm} Error] Client {partition_id} ({modality}) extracted 0 class prototypes."
             )
-        target_dir = Path("results/fedcm_moon" if algorithm == "fedcm_moon" else "results/cross_modal_proto")
+        if algorithm == "fedcamp":
+            target_dir = Path("results/fedcamp")
+        elif algorithm == "fedcm_moon":
+            target_dir = Path("results/fedcm_moon")
+        else:
+            target_dir = Path("results/cross_modal_proto")
+
         target_dir.mkdir(parents=True, exist_ok=True)
         proto_data = {
             "round": int(cfg.get("server-round", 1)),
@@ -552,7 +612,10 @@ def train(msg: Message, context: Context):
             "partition_id": partition_id,
             "modality": modality,
         }
-        torch.save(proto_data, target_dir / f"client_{partition_id}_latest_prototype.pt")
+        if algorithm == "fedcamp":
+            torch.save(proto_data, target_dir / f"client_{partition_id}_round_{int(cfg.get('server-round', 1))}.pt")
+        else:
+            torch.save(proto_data, target_dir / f"client_{partition_id}_latest_prototype.pt")
 
         print(f"[Prototype] Client {partition_id} ({modality}): computed prototypes for classes {sorted(list(client_protos.keys()))}")
         for c in sorted(list(client_protos.keys())):

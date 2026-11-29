@@ -70,6 +70,8 @@ class FedCMMoonTrainer(BaseTrainer):
         previous_state_dict: Optional[Mapping[str, torch.Tensor]] = None,
         global_state_dict: Optional[Mapping[str, torch.Tensor]] = None,
         group_state_dict: Optional[Mapping[str, torch.Tensor]] = None,
+        valloader=None,
+        patience: int = 3,
         **kwargs,
     ) -> float:
         """Local training loop with MOON contrastive alignment and class-wise prototype alignment."""
@@ -125,6 +127,11 @@ class FedCMMoonTrainer(BaseTrainer):
         total_align_loss = 0.0
         num_batches = 0
 
+        val_criterion = torch.nn.CrossEntropyLoss().to(device)
+        best_val_loss = float("inf")
+        best_model_state = None
+        patience_counter = 0
+
         print(
             f"[FedCM-MOON Client {self.client_id} ({self.modality})] "
             f"Training {epochs} local epochs ({len(trainloader.dataset)} samples, {len(trainloader)} batches/epoch, lr={lr})..."
@@ -132,6 +139,9 @@ class FedCMMoonTrainer(BaseTrainer):
 
         try:
             for epoch in range(1, epochs + 1):
+                model.train()
+                epoch_loss = 0.0
+                epoch_batches = 0
                 for batch in trainloader:
                     images = batch["img"].to(device)
                     labels = batch["label"].long().to(device)
@@ -163,37 +173,29 @@ class FedCMMoonTrainer(BaseTrainer):
                         loss_con_glob = torch.tensor(0.0, device=device)
 
                     # 3. Idea C: Class-Wise Modality Prototype Alignment Loss
+                    loss_align = torch.tensor(0.0, device=device)
                     if self.lambda_t > 0.0 and self._device_target_prototypes and proto_features is not None:
-                        loss_align_num = torch.tensor(0.0, device=device)
-                        aligned_class_count = 0
+                        loss_align_total = torch.tensor(0.0, device=device)
+                        total_aligned_samples = 0
+                        # L2-normalize features along dimension 1
+                        norm_features = F.normalize(proto_features, p=2, dim=-1)
                         for c_val in labels.unique().tolist():
                             c = int(c_val)
                             if c not in self._device_target_prototypes:
                                 continue
-
                             mask = (labels == c)
                             if not mask.any():
                                 continue
-
-                            p_kc = proto_features[mask].mean(dim=0)
-                            P_opp = self._device_target_prototypes[c]
-
+                            P_opp = self._device_target_prototypes[c]  # already normalized on device
                             g_kc = float(self.transfer_weights.get(c, 1.0)) if self.transfer_weights else 1.0
-                            cos_sim = F.cosine_similarity(p_kc.unsqueeze(0), P_opp.unsqueeze(0), dim=1).squeeze(0)
-                            cos_dist = 1.0 - cos_sim
-
-                            # Directional gating: g_kc preserves absolute magnitude in [0, 1]
-                            loss_align_num = loss_align_num + (g_kc * cos_dist)
-                            aligned_class_count += 1
-
-                        if aligned_class_count > 0:
-                            # Average across classes in batch without dividing by sum(g_kc)
-                            # so that the absolute gating magnitude of (1 - Conf_client) is preserved
-                            loss_align = loss_align_num / float(aligned_class_count)
-                        else:
-                            loss_align = torch.tensor(0.0, device=device)
-                    else:
-                        loss_align = torch.tensor(0.0, device=device)
+                            # Cosine similarity for ALL samples of class c in this batch: shape [num_c_samples]
+                            sample_sims = torch.mv(norm_features[mask], P_opp)
+                            sample_dists = 1.0 - sample_sims
+                            # Directional transfer weight
+                            loss_align_total = loss_align_total + (g_kc * sample_dists.sum())
+                            total_aligned_samples += mask.sum().item()
+                        if total_aligned_samples > 0:
+                            loss_align = loss_align_total / float(total_aligned_samples)
 
                     # Total Dual Hybrid Objective
                     loss = loss_ce + (self.mu * loss_con_glob) + (self.lambda_t * loss_align)
@@ -206,6 +208,48 @@ class FedCMMoonTrainer(BaseTrainer):
                     total_glob_loss += loss_con_glob.item()
                     total_align_loss += loss_align.item()
                     num_batches += 1
+                    epoch_loss += loss.item()
+                    epoch_batches += 1
+
+                # Early stopping: use plain CE (val_criterion) to avoid hook side-effects
+                if valloader is not None:
+                    model.eval()
+                    val_loss = 0.0
+                    val_batches = 0
+
+                    with torch.no_grad():
+                        for batch in valloader:
+                            images = batch["img"].to(device)
+                            labels = batch["label"].to(device)
+                            outputs = model(images)
+                            val_loss += val_criterion(outputs, labels).item()
+                            val_batches += 1
+
+                    if val_batches > 0:
+                        val_loss /= val_batches
+                        print(
+                            f"Epoch {epoch}/{epochs}, "
+                            f"train_loss={epoch_loss / epoch_batches:.4f}, "
+                            f"val_loss={val_loss:.4f}"
+                        )
+
+                        if val_loss < best_val_loss:
+                            best_val_loss = val_loss
+                            best_model_state = copy.deepcopy(model.state_dict())
+                            patience_counter = 0
+                        else:
+                            patience_counter += 1
+
+                        if patience_counter >= patience:
+                            print(
+                                f"Early stopping at epoch {epoch}. "
+                                f"Best val_loss={best_val_loss:.4f}"
+                            )
+                            break
+
+            # Restore weights from the best validation epoch
+            if best_model_state is not None:
+                model.load_state_dict(best_model_state)
 
             if num_batches > 0:
                 self.last_ce_loss = total_ce_loss / num_batches
