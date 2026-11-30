@@ -31,7 +31,7 @@ class FedCMMoonTrainer(BaseTrainer):
         lambda_t: float = 0.0,
         temperature: float = 0.5,
         momentum: float = 0.9,
-        weight_decay: float = 1e-5,
+        weight_decay: float = 1e-4,
         client_id: int = 0,
         modality: str = "MRI",
         **kwargs,
@@ -106,10 +106,10 @@ class FedCMMoonTrainer(BaseTrainer):
         model.train()
 
         # 5. Stable SGD optimizer with momentum (matching simple MOON)
-        optimizer = torch.optim.SGD(
+        optimizer = torch.optim.Adam(
             model.parameters(),
             lr=lr,
-            momentum=self.momentum,
+            # momentum=self.momentum,
             weight_decay=self.weight_decay,
         )
         criterion = torch.nn.CrossEntropyLoss().to(device)

@@ -43,15 +43,15 @@ serverapp = "server_app:app"
 clientapp = "client_app:app"
 
 [tool.flwr.app.config]
-num-server-rounds = 10
+num-server-rounds = 15
 fraction-evaluate = 1.0
-local-epochs = 15
+local-epochs = 10
 learning-rate = 0.001
 batch-size = 16
 save-model = false
 fraction-fit = 1.0
 min-available-clients = 4
-algorithm = "fedcm_moon"
+algorithm = "fedcamp"
 proximal-mu = 0.01
 server-learning-rate = 0.1
 server-momentum = 0.5
@@ -64,7 +64,7 @@ moon-lambda = 0.1        # 1.0
 moon-temperature = 0.5         
 moon-projection-dim = 256  
 moon-momentum = 0.9
-moon-weight-decay = 1e-5  
+moon-weight-decay = 1e-4  
 moon-warmup-rounds = 2
 moon-ramp-rounds = 1
 fedmlb-lambda-1 = 1.0        

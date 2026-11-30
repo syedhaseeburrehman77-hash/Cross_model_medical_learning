@@ -19,7 +19,7 @@ class MoonTrainer(BaseTrainer):
         mu: float = 1.0,
         temperature: float = 0.5,
         momentum: float = 0.9,
-        weight_decay: float = 1e-5,
+        weight_decay: float = 1e-4,
         **kwargs,
     ):
         super().__init__(**kwargs)

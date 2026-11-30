@@ -378,7 +378,7 @@ def train(msg: Message, context: Context):
         mu=context.run_config.get("moon-mu", 1.0),
         temperature=context.run_config.get("moon-temperature", 0.5),
         momentum=context.run_config.get("moon-momentum", 0.9),
-        weight_decay=context.run_config.get("moon-weight-decay", 1e-5),
+        weight_decay=context.run_config.get("moon-weight-decay", 1e-4),
         global_model=global_model,
         lambda_1=context.run_config.get("fedmlb-lambda-1", 1.0),
         lambda_2=context.run_config.get("fedmlb-lambda-2", 1.0),

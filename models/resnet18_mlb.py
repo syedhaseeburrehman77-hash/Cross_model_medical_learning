@@ -10,7 +10,7 @@ class ResNet18MLBModel(BaseModel):
 
 def group_norm(channels: int) -> nn.Module:
     """Group Normalization used by the original FedMLB architecture."""
-    return nn.GroupNorm(num_groups=2, num_channels=channels, eps=1e-5)
+    return nn.GroupNorm(num_groups=2, num_channels=channels, eps=1e-4)
 
 
 class ResBlock(nn.Module):

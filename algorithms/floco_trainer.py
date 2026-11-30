@@ -44,7 +44,7 @@ class FlocoTrainer(BaseTrainer):
             model.subregion_parameters = subregion_parameters
 
         criterion = nn.CrossEntropyLoss().to(device)
-        optimizer = torch.optim.SGD(
+        optimizer = torch.optim.Adam(
             model.parameters(),
             lr=lr,
             momentum=0.5,

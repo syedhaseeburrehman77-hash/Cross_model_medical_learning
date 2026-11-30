@@ -34,7 +34,7 @@ class FedCAMPTrainer(BaseTrainer):
         lambda_param: float = 0.1,
         temperature: float = 0.5,
         momentum: float = 0.9,
-        weight_decay: float = 1e-5,
+        weight_decay: float = 1e-4,
         client_id: int = 0,
         modality: str = "MRI",
         num_classes: int = 2,
@@ -91,13 +91,22 @@ class FedCAMPTrainer(BaseTrainer):
             for c, p in self.own_modality_prototypes.items()
         }
 
+        # # Optimizer and feature extractor
+        # optimizer = torch.optim.SGD(
+        #     model.parameters(),
+        #     lr=lr,
+        #     momentum=self.momentum,
+        #     weight_decay=self.weight_decay,
+        # )
+
         # Optimizer and feature extractor
-        optimizer = torch.optim.SGD(
+        optimizer = torch.optim.Adam(
             model.parameters(),
             lr=lr,
-            momentum=self.momentum,
             weight_decay=self.weight_decay,
         )
+
+        
         val_criterion = torch.nn.CrossEntropyLoss().to(device)
         proto_extractor = FeatureExtractor(model, before_dropout=True)
 
@@ -141,7 +150,7 @@ class FedCAMPTrainer(BaseTrainer):
                     # ---------------------------------------------------------
                     # 1. Logit Margin Calibration (Solves Label Skew)
                     # ---------------------------------------------------------
-                    adjusted_logits = logits + log_priors.unsqueeze(0)
+                    adjusted_logits = logits + 0.10 * log_priors.unsqueeze(0)
                     loss_margin = F.cross_entropy(adjusted_logits, labels)
 
                     # ---------------------------------------------------------
