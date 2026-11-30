@@ -43,7 +43,7 @@ serverapp = "server_app:app"
 clientapp = "client_app:app"
 
 [tool.flwr.app.config]
-num-server-rounds = 15
+num-server-rounds = 10
 fraction-evaluate = 1.0
 local-epochs = 10
 learning-rate = 0.001
@@ -51,7 +51,7 @@ batch-size = 16
 save-model = false
 fraction-fit = 1.0
 min-available-clients = 4
-algorithm = "fedcamp"
+algorithm = "fedcm_moon"
 proximal-mu = 0.01
 server-learning-rate = 0.1
 server-momentum = 0.5

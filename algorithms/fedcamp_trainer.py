@@ -171,21 +171,12 @@ class FedCAMPTrainer(BaseTrainer):
                             # Positive anchor: opposite prototype of the SAME class
                             pos_sim = torch.dot(z_i, opp_protos[y_i]) / self.temperature
 
-                            # Negative anchors:
-                            # a) Opposite prototypes of DIFFERENT classes
-                            neg_sims_opp = [
+                            # Negative anchors: opposite prototypes of DIFFERENT classes
+                            all_neg_sims = [
                                 torch.dot(z_i, p) / self.temperature
                                 for c, p in opp_protos.items()
                                 if c != y_i
                             ]
-                            # b) Own modality prototypes of DIFFERENT classes
-                            neg_sims_own = [
-                                torch.dot(z_i, p) / self.temperature
-                                for c, p in own_protos.items()
-                                if c != y_i
-                            ]
-
-                            all_neg_sims = neg_sims_opp + neg_sims_own
                             if all_neg_sims:
                                 all_logits = torch.stack([pos_sim] + all_neg_sims)
                                 target = torch.tensor(0, dtype=torch.long, device=device)

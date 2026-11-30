@@ -400,6 +400,24 @@ def train(msg: Message, context: Context):
         if "moon_previous_state" in context.state:
             previous_state_dict = context.state["moon_previous_state"].to_torch_state_dict()
 
+        # Compute balanced square-root inverse class frequency weights for fedcm_moon
+        class_weights = None
+        if algorithm == "fedcm_moon":
+            all_labels = []
+            for _batch in trainloader:
+                all_labels.append(_batch["label"])
+            all_labels = torch.cat(all_labels)
+            class_counts_t = torch.zeros(num_classes, dtype=torch.float32)
+            for c in range(num_classes):
+                class_counts_t[c] = float((all_labels == c).sum().item())
+            class_counts_t = class_counts_t.clamp(min=1.0)
+            raw_weights = torch.sqrt(class_counts_t.sum() / (num_classes * class_counts_t))
+            class_weights = raw_weights / raw_weights.mean()
+            print(
+                f"[FedCM-MOON Client {partition_id} ({modality})] Balanced Class Weights: "
+                + ", ".join(f"Class {c}: {class_weights[c].item():.3f}" for c in range(num_classes))
+            )
+
         train_loss = trainer.train(
             model,
             trainloader,
@@ -409,6 +427,7 @@ def train(msg: Message, context: Context):
             previous_state_dict=previous_state_dict,
             valloader=testloader,
             patience=3,
+            class_weights=class_weights,
         )
         # Save trained local state for next round's contrastive loss
         context.state["moon_previous_state"] = ArrayRecord(

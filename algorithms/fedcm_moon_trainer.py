@@ -105,14 +105,25 @@ class FedCMMoonTrainer(BaseTrainer):
         model.to(device)
         model.train()
 
-        # 5. Stable SGD optimizer with momentum (matching simple MOON)
-        optimizer = torch.optim.Adam(
+        # 5. Stable SGD optimizer with momentum (the proven configuration from the 80.5% run)
+        optimizer = torch.optim.SGD(
             model.parameters(),
             lr=lr,
-            # momentum=self.momentum,
+            momentum=self.momentum,
             weight_decay=self.weight_decay,
         )
-        criterion = torch.nn.CrossEntropyLoss().to(device)
+
+        # Separate unweighted criterion for MOON contrastive loss (prevents target weighting corruption)
+        con_criterion = torch.nn.CrossEntropyLoss().to(device)
+
+        # Balanced Cross-Entropy Loss (Square-Root Inverse Frequency) for classification only
+        class_weights = kwargs.get("class_weights", None)
+        if class_weights is not None:
+            criterion = torch.nn.CrossEntropyLoss(weight=class_weights.to(device)).to(device)
+            val_criterion = torch.nn.CrossEntropyLoss(weight=class_weights.to(device)).to(device)
+        else:
+            criterion = torch.nn.CrossEntropyLoss().to(device)
+            val_criterion = torch.nn.CrossEntropyLoss().to(device)
 
         # 6. Feature extractor forward hooks (local, global, previous, and classification prototype extractor)
         local_forward = MoonFeatureForward(model)
@@ -166,36 +177,32 @@ class FedCMMoonTrainer(BaseTrainer):
                         pos_sim_glob = F.cosine_similarity(local_proj, global_proj, dim=-1)
                         neg_sim = F.cosine_similarity(local_proj, previous_proj, dim=-1)
 
-                        logits_glob = torch.stack((pos_sim_glob, neg_sim), dim=1) / self.temperature
+                        contrastive_logits = torch.stack((pos_sim_glob, neg_sim), dim=1) / self.temperature
                         targets = torch.zeros(images.size(0), dtype=torch.long, device=device)
-                        loss_con_glob = criterion(logits_glob, targets)
+                        loss_con_glob = con_criterion(contrastive_logits, targets)
                     else:
                         loss_con_glob = torch.tensor(0.0, device=device)
 
-                    # 3. Idea C: Class-Wise Modality Prototype Alignment Loss
+                    # 3. Idea C: Symmetrical Multi-Class Modality Prototype Contrastive Alignment
                     loss_align = torch.tensor(0.0, device=device)
                     if self.lambda_t > 0.0 and self._device_target_prototypes and proto_features is not None:
-                        loss_align_total = torch.tensor(0.0, device=device)
-                        total_aligned_samples = 0
-                        # L2-normalize features along dimension 1
-                        norm_features = F.normalize(proto_features, p=2, dim=-1)
-                        for c_val in labels.unique().tolist():
-                            c = int(c_val)
-                            if c not in self._device_target_prototypes:
-                                continue
-                            mask = (labels == c)
-                            if not mask.any():
-                                continue
-                            P_opp = self._device_target_prototypes[c]  # already normalized on device
-                            g_kc = float(self.transfer_weights.get(c, 1.0)) if self.transfer_weights else 1.0
-                            # Cosine similarity for ALL samples of class c in this batch: shape [num_c_samples]
-                            sample_sims = torch.mv(norm_features[mask], P_opp)
-                            sample_dists = 1.0 - sample_sims
-                            # Directional transfer weight
-                            loss_align_total = loss_align_total + (g_kc * sample_dists.sum())
-                            total_aligned_samples += mask.sum().item()
-                        if total_aligned_samples > 0:
-                            loss_align = loss_align_total / float(total_aligned_samples)
+                        opp_classes = sorted(list(self._device_target_prototypes.keys()))
+                        if len(opp_classes) > 1:
+                            P_matrix = torch.stack([self._device_target_prototypes[c] for c in opp_classes], dim=0) # [C, d]
+                            norm_feats = F.normalize(proto_features, p=2, dim=-1) # [B, d]
+                            
+                            # Logits: scaled cosine similarity against all class prototypes
+                            proto_logits = torch.matmul(norm_feats, P_matrix.t()) / self.temperature # [B, C]
+                            
+                            # Contrastive cross-entropy: pulls toward matching class, repels all wrong classes
+                            loss_align_raw = F.cross_entropy(proto_logits, labels, reduction='none')
+                            
+                            # Directional transfer weighting
+                            sample_weights = torch.tensor(
+                                [float(self.transfer_weights.get(int(y.item()), 1.0)) for y in labels],
+                                device=device
+                            )
+                            loss_align = (sample_weights * loss_align_raw).mean()
 
                     # Total Dual Hybrid Objective
                     loss = loss_ce + (self.mu * loss_con_glob) + (self.lambda_t * loss_align)
